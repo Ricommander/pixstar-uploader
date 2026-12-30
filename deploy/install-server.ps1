@@ -21,10 +21,10 @@ if ($LASTEXITCODE -ne 0) {
     throw "Could not read input and state paths from local config.yaml."
 }
 $settings = ($settingsJson -join "`n") | ConvertFrom-Json
-if ($settings.state_dir -ne "/var/lib/pixstar-uploader/state" -or
+if ($settings.state_dir -ne "/media/storage_media/other/pixstar-state" -or
     @($settings.roots).Count -ne 1 -or
     $settings.roots[0] -ne "/media/storage_media") {
-    throw "The current systemd unit expects input root /media/storage_media and state_dir /var/lib/pixstar-uploader/state. Adjust deploy/pixstar-uploader.service for config.yaml before installing."
+    throw "The current systemd unit expects input root /media/storage_media and state_dir /media/storage_media/other/pixstar-state. Adjust deploy/pixstar-uploader.service for config.yaml before installing."
 }
 
 Write-Host "Checking first-install prerequisites on $Server ..."
@@ -62,7 +62,7 @@ SERVICE=pixstar-uploader.service
 CONFIG_DIR=/etc/pixstar-uploader
 CONFIG_DEST="$CONFIG_DIR/config.yaml"
 SECRETS_DEST="$CONFIG_DIR/secrets.env"
-STATE_DIR=/var/lib/pixstar-uploader/state
+STATE_DIR=/media/storage_media/other/pixstar-state
 SOURCE_STAGE=__SOURCE_STAGE__
 CONFIG_STAGE=__CONFIG_STAGE__
 UNIT_STAGE=__UNIT_STAGE__

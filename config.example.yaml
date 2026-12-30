@@ -37,7 +37,7 @@ input:
 # Where per-album upload markers are stored. MUST be writable and MUST NOT be
 # inside any input root. Delete a "<album>.json" file here to re-upload that
 # single folder on the next scan.
-state_dir: "/var/lib/pixstar-uploader/state"
+state_dir: "/media/storage_media/other/pixstar-state"
 
 watch:
   # React instantly to new files via filesystem events (inotify on Linux).

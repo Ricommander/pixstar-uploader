@@ -1,0 +1,45 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# alten code
+_alt/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Test / coverage artifacts
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Tooling caches
+.ruff_cache/
+.mypy_cache/
+
+# Runtime state and logs (local only)
+state/
+*.log
+
+# Local, secret-bearing configuration
+config.yaml
+config.local.yaml
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Old reference material is kept in the repo, but its runtime artifacts are not
+_alt/*.db
+_alt/*.db-*
+_alt/*.log

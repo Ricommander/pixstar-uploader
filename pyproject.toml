@@ -1,0 +1,82 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pixstar-uploader"
+dynamic = ["version"]
+description = "Daemon that watches a read-only input folder and uploads new images to a Pix-Star digital photo frame, mapping folders to albums."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Rico Marzahl", email = "rico.marzahl@gmail.com" }]
+keywords = ["pix-star", "pixstar", "photo-frame", "daemon", "uploader"]
+
+dependencies = [
+    "PyYAML>=6.0",
+    "pathspec>=0.12",
+    "requests>=2.31",
+    "lxml>=4.9",
+    "watchdog>=4.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "black>=24.0",
+    "ruff>=0.5",
+    "pre-commit>=3.5",
+    "types-PyYAML>=6.0",
+    "types-requests>=2.31",
+]
+
+[project.scripts]
+pixstar-uploader = "pixstar_uploader.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+version = { attr = "pixstar_uploader.__version__" }
+
+[tool.setuptools.package-data]
+pixstar_uploader = ["py.typed"]
+
+# --- Tooling -------------------------------------------------------------
+
+[tool.black]
+line-length = 88
+target-version = ["py310", "py311"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "F",   # pyflakes
+    "W",   # pycodestyle warnings
+    "I",   # isort
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+    "C4",  # flake8-comprehensions
+    "SIM", # flake8-simplify
+]
+# Let black own formatting decisions that would otherwise conflict with ruff.
+ignore = ["E203", "E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["pixstar_uploader"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = "-ra -q"
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+branch = true
+source = ["pixstar_uploader"]

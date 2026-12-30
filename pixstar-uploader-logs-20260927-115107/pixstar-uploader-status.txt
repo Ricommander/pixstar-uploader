@@ -1,0 +1,22 @@
+● pixstar-uploader.service - Pix-Star folder uploader
+     Loaded: loaded (/etc/systemd/system/pixstar-uploader.service; disabled; preset: enabled)
+     Active: active (running) since Sun 2026-09-27 08:22:35 CEST; 3h 28min ago
+ Invocation: d18c0dcaa0944d1497af619be030758d
+       Docs: https://github.com/rmarzahl/pixstar-uploader
+   Main PID: 992727 (pixstar-uploade)
+      Tasks: 4 (limit: 5991)
+     Memory: 469.3M (peak: 2.2G, swap: 12.2M, swap peak: 18.7M)
+        CPU: 9min 21.504s
+     CGroup: /system.slice/pixstar-uploader.service
+             └─992727 /opt/pixstar-uploader/.venv/bin/python3 /opt/pixstar-uploader/.venv/bin/pixstar-uploader run --config /etc/pixstar-uploader/config.yaml
+
+Sep 27 11:50:28 fritzleserver pixstar-uploader[992727]: 2026-09-27 11:50:28,579 INFO    pixstar_uploader.uploader: uploaded PICT0327.JPG -> album '2008_MedionEB_Millionen_Event_Pics HH'
+Sep 27 11:50:35 fritzleserver pixstar-uploader[992727]: 2026-09-27 11:50:35,534 INFO    pixstar_uploader.uploader: uploaded PICT0328.JPG -> album '2008_MedionEB_Millionen_Event_Pics HH'
+Sep 27 11:50:44 fritzleserver pixstar-uploader[992727]: 2026-09-27 11:50:44,955 INFO    pixstar_uploader.uploader: uploaded PICT0329.JPG -> album '2008_MedionEB_Millionen_Event_Pics HH'
+Sep 27 11:50:50 fritzleserver pixstar-uploader[992727]: 2026-09-27 11:50:50,547 INFO    pixstar_uploader.uploader: uploaded PICT0331.JPG -> album '2008_MedionEB_Millionen_Event_Pics HH'
+Sep 27 11:50:53 fritzleserver pixstar-uploader[992727]: 2026-09-27 11:50:53,499 INFO    pixstar_uploader.uploader: uploaded DSC_2933.JPG -> album '2008_MedionEB_Millionen_Event_Pics Rico'
+Sep 27 11:50:56 fritzleserver pixstar-uploader[992727]: 2026-09-27 11:50:56,260 INFO    pixstar_uploader.uploader: uploaded DSC_2935.JPG -> album '2008_MedionEB_Millionen_Event_Pics Rico'
+Sep 27 11:50:59 fritzleserver pixstar-uploader[992727]: 2026-09-27 11:50:59,254 INFO    pixstar_uploader.uploader: uploaded DSC_2936.JPG -> album '2008_MedionEB_Millionen_Event_Pics Rico'
+Sep 27 11:51:06 fritzleserver pixstar-uploader[992727]: 2026-09-27 11:51:06,772 INFO    pixstar_uploader.uploader: uploaded DSC_2937.JPG -> album '2008_MedionEB_Millionen_Event_Pics Rico'
+Sep 27 11:51:09 fritzleserver pixstar-uploader[992727]: 2026-09-27 11:51:09,802 INFO    pixstar_uploader.uploader: uploaded DSC_2938.JPG -> album '2008_MedionEB_Millionen_Event_Pics Rico'
+Sep 27 11:51:12 fritzleserver pixstar-uploader[992727]: 2026-09-27 11:51:12,753 INFO    pixstar_uploader.uploader: uploaded DSC_2939.JPG -> album '2008_MedionEB_Millionen_Event_Pics Rico'

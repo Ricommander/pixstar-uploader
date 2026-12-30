@@ -1,0 +1,64 @@
+# Example configuration for pixstar-uploader.
+#
+# Copy this file to `config.yaml` and adjust it. Pix-Star credentials are not
+# stored here; provide PIXSTAR_USERNAME and PIXSTAR_PASSWORD in the environment.
+
+pixstar:
+  base_url: "https://www.pix-star.com"
+  timeout_seconds: 60
+
+input:
+  # One or more folders to watch. These are only ever READ from, never written.
+  roots:
+    - "/media/storage_media"
+
+  # gitignore-style include/exclude rules. Looked up inside each root (or give
+  # an absolute path). Negation with a leading "!" re-includes a path.
+  ignore_file: ".pixstarignore"
+
+  # Only files with these (lower-cased) extensions are uploaded.
+  extensions: [".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"]
+
+  # Skip files smaller than this. 0 disables the size filter.
+  min_file_size_kb: 0
+
+  # Album name = the file's folder path relative to its root, joined with `_`.
+  # The separator is fixed. /media/storage_media/2002/Kuba/Varadero/Strand.jpg
+  #   -> album "2002_Kuba_Varadero"
+
+  # Album used for files lying directly in a root (no sub-folder).
+  # Set to null to skip such top-level files entirely.
+  root_album_name: "Unsortiert"
+
+  # Pix-Star limits an album to this many images. Exceeding it only logs a
+  # warning; the uploader still tries to upload everything.
+  album_image_limit: 3000
+
+# Where per-album upload markers are stored. MUST be writable and MUST NOT be
+# inside any input root. Delete a "<album>.json" file here to re-upload that
+# single folder on the next scan.
+state_dir: "/var/lib/pixstar-uploader/state"
+
+watch:
+  # React instantly to new files via filesystem events (inotify on Linux).
+  use_events: true
+
+  # Full safety scan every N seconds (0 disables it). Catches files that
+  # appeared while the service was down, after a remount, or during bulk copies.
+  scan_interval_seconds: 300
+
+  # After the last change to a file, wait this long before uploading so that
+  # large files finish copying first.
+  settle_seconds: 5
+
+# Keep upload-only behavior by default. Mirror mode makes the scanned input
+# folders authoritative and deletes every Pix-Star album/photo not represented
+# there, including manually added content. It defaults to dry-run; set dry_run
+# to false only when the Pix-Star account is dedicated to these input folders.
+sync:
+  mode: "upload" # "upload" or "mirror"
+  dry_run: false
+
+logging:
+  level: "INFO" # DEBUG, INFO, WARNING, ERROR
+  file: null # null = stdout; relative paths are stored under state_dir

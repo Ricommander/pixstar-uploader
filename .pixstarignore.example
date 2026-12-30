@@ -1,0 +1,38 @@
+# .pixstarignore - Beispiel-Datei
+# Syntax ähnlich wie .gitignore
+# Ein Pattern pro Zeile, Kommentare beginnen mit #
+
+# Temporäre Ordner
+temp
+tmp
+.cache
+.thumbnails
+
+# Backup-Ordner (Wildcards)
+backup*
+*_old
+*_backup
+
+# System-Ordner
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Spezifische Unterordner
+**/thumbnails
+**/cache
+
+# Ordner mit trailing slash
+drafts/
+work-in-progress/
+
+# Bildtypen die nicht hochgeladen werden sollen
+*.tmp
+*.bak
+
+# Beispiele für verschiedene Szenarien:
+# - "temp" → Jeder Ordner/Datei namens "temp"
+# - "backup*" → Alle die mit "backup" beginnen
+# - "*_old" → Alle die mit "_old" enden
+# - "**/thumbnails" → "thumbnails" Ordner überall
+# - "drafts/" → Nur Ordner namens "drafts"

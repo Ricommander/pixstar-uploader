@@ -1,0 +1,24 @@
+# .pixstarignore - Beispiel-Datei
+# Syntax ähnlich wie .gitignore
+# Ein Pattern pro Zeile, Kommentare beginnen mit #
+
+# Temporäre Ordner
+temp
+tmp
+.cache
+.thumbnails
+
+**/_duplicates
+
+# System-Ordner
+.DS_Store
+Thumbs.db
+desktop.ini
+**/.trashed*
+.trashed*
+*screenshot*
+**/*screenshot*
+
+# Spezifische Unterordner
+**/thumbnails
+**/cache

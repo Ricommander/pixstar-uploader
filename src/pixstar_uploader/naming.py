@@ -20,7 +20,7 @@ def album_name_for_folder(
     folder: str | PurePath,
     root: str | PurePath,
     *,
-    root_album_name: str | None = "Unsortiert",
+    root_album_name: str | None = "Unsorted",
 ) -> str | None:
     """Return the album name for ``folder``, or ``None`` if it should be skipped.
 
@@ -41,7 +41,7 @@ def album_name_for_file(
     file_path: str | PurePath,
     root: str | PurePath,
     *,
-    root_album_name: str | None = "Unsortiert",
+    root_album_name: str | None = "Unsorted",
 ) -> str | None:
     """Album name for the folder a single file lives in."""
 

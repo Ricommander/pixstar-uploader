@@ -28,7 +28,7 @@ input:
 
   # Album used for files lying directly in a root (no sub-folder).
   # Set to null to skip such top-level files entirely.
-  root_album_name: "Unsortiert"
+  root_album_name: "Unsorted"
 
   # Pix-Star limits an album to this many images. Exceeding it only logs a
   # warning; the uploader still tries to upload everything.
@@ -37,7 +37,7 @@ input:
 # Where per-album upload markers are stored. MUST be writable and MUST NOT be
 # inside any input root. Delete a "<album>.json" file here to re-upload that
 # single folder on the next scan.
-state_dir: "/media/storage_media/other/pixstar-state"
+state_dir: "/opt/pixstar-uploader/.pixstar"
 
 watch:
   # React instantly to new files via filesystem events (inotify on Linux).
@@ -61,4 +61,6 @@ sync:
 
 logging:
   level: "INFO" # DEBUG, INFO, WARNING, ERROR
-  file: null # null = stdout; relative paths are stored under state_dir
+  file: "logs/pixstar-uploader.log" # null = stdout only
+  max_bytes: 5242880
+  backup_count: 5

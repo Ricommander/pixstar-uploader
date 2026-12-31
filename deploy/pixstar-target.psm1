@@ -1,0 +1,27 @@
+function Get-PixstarTarget {
+    [CmdletBinding()]
+    param(
+        [string]$Path = (Join-Path $PSScriptRoot "target.json")
+    )
+
+    $target = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop |
+        ConvertFrom-Json -ErrorAction Stop
+    if ($target.Server -isnot [string] -or
+        $target.Server -notmatch '^[^\s-][^\s]*$') {
+        throw "Target configuration must contain a non-empty SSH server without whitespace."
+    }
+    if ($target.RemoteLogDirectory -isnot [string] -or
+        $target.RemoteLogDirectory -notmatch '^/[^\r\n]*$') {
+        throw "Target configuration must contain an absolute Linux log directory."
+    }
+    $hasLegacyState = $null -ne $target.PSObject.Properties["LegacyStateDirectory"]
+    if ($hasLegacyState -and (
+            $target.LegacyStateDirectory -isnot [string] -or
+            $target.LegacyStateDirectory -notmatch '^/(?!$)[^\r\n]*$'
+        )) {
+        throw "Target configuration must contain an absolute legacy state directory."
+    }
+    return $target
+}
+
+Export-ModuleMember -Function Get-PixstarTarget

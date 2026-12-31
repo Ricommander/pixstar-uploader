@@ -26,13 +26,15 @@ def test_from_dict_minimal_applies_defaults(valid_config_dict: dict) -> None:
     assert config.pixstar.base_url == "https://www.pix-star.com"
     assert config.input.extensions == DEFAULT_EXTENSIONS
     assert config.input.album_image_limit == 3000
-    assert config.input.root_album_name == "Unsortiert"
+    assert config.input.root_album_name == "Unsorted"
     assert config.watch.use_events is True
     assert config.watch.scan_interval_seconds == 300
     assert config.sync.mode == "upload"
     assert config.sync.dry_run is False
     assert config.logging.level == "INFO"
     assert config.logging.file is None
+    assert config.logging.max_bytes == 5 * 1024 * 1024
+    assert config.logging.backup_count == 5
 
 
 def test_password_falls_back_to_environment(valid_config_dict: dict) -> None:
@@ -85,6 +87,27 @@ def test_root_album_name_can_be_null(valid_config_dict: dict) -> None:
     config = Config.from_dict(valid_config_dict, env=TEST_ENV)
 
     assert config.input.root_album_name is None
+
+
+@pytest.mark.parametrize(
+    ("section", "option", "value"),
+    [
+        ("pixstar", "base_url", ""),
+        ("pixstar", "base_url", "pix-star.test"),
+        ("input", "ignore_file", ""),
+        ("input", "root_album_name", " "),
+        ("input", "roots", [""]),
+        ("", "state_dir", ""),
+    ],
+)
+def test_invalid_empty_or_malformed_paths_raise(
+    valid_config_dict: dict, section: str, option: str, value: object
+) -> None:
+    target = valid_config_dict if not section else valid_config_dict[section]
+    target[option] = value
+
+    with pytest.raises(ConfigError, match=option):
+        Config.from_dict(valid_config_dict, env=TEST_ENV)
 
 
 def test_mirror_mode_and_dry_run_are_configurable(valid_config_dict: dict) -> None:
@@ -170,6 +193,25 @@ def test_bool_is_not_accepted_for_int(valid_config_dict: dict) -> None:
         Config.from_dict(valid_config_dict, env=TEST_ENV)
 
 
+@pytest.mark.parametrize(
+    ("section", "option", "value"),
+    [
+        ("pixstar", "timeout_seconds", 0),
+        ("input", "min_file_size_kb", -1),
+        ("input", "album_image_limit", 0),
+        ("watch", "scan_interval_seconds", -1),
+        ("watch", "settle_seconds", -1),
+    ],
+)
+def test_invalid_numeric_ranges_raise(
+    valid_config_dict: dict, section: str, option: str, value: int
+) -> None:
+    valid_config_dict.setdefault(section, {})[option] = value
+
+    with pytest.raises(ConfigError, match=option):
+        Config.from_dict(valid_config_dict, env=TEST_ENV)
+
+
 def test_invalid_logging_level_raises(valid_config_dict: dict) -> None:
     valid_config_dict["logging"] = {"level": "LOUD"}
 
@@ -192,6 +234,19 @@ def test_logging_file_outside_state_dir_is_rejected(valid_config_dict: dict) -> 
     valid_config_dict["logging"] = {"file": "../outside.log"}
 
     with pytest.raises(ConfigError, match="inside state_dir"):
+        Config.from_dict(valid_config_dict, env=TEST_ENV)
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [("max_bytes", 0), ("backup_count", -1)],
+)
+def test_invalid_logging_rotation_values_raise(
+    valid_config_dict: dict, option: str, value: int
+) -> None:
+    valid_config_dict["logging"] = {option: value}
+
+    with pytest.raises(ConfigError, match=option):
         Config.from_dict(valid_config_dict, env=TEST_ENV)
 
 

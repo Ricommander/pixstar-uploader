@@ -22,7 +22,7 @@ def test_single_level_folder() -> None:
 
 
 def test_root_folder_uses_fallback_album() -> None:
-    assert album_name_for_folder(ROOT, ROOT) == "Unsortiert"
+    assert album_name_for_folder(ROOT, ROOT) == "Unsorted"
 
 
 def test_root_folder_with_none_fallback_is_skipped() -> None:
@@ -49,4 +49,4 @@ def test_album_name_for_file_uses_parent_folder() -> None:
 def test_album_name_for_file_directly_in_root() -> None:
     file_path = ROOT / "loose.jpg"
 
-    assert album_name_for_file(file_path, ROOT) == "Unsortiert"
+    assert album_name_for_file(file_path, ROOT) == "Unsorted"

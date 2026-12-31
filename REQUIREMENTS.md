@@ -1,7 +1,23 @@
-# Requirements
+# pixstar-uploader Requirements
 
-This document specifies the required behavior of the project. It is a
-specification, not a claim that all requirements have already been implemented.
+This document is the authoritative source for pixstar-uploader's product and
+operational requirements. The README is for installation, configuration, and
+usage guidance; it may link here but must not maintain a separate normative
+feature list.
+
+It is a specification, not a claim that all requirements have already been
+implemented. Clearly distinguish required behavior from currently implemented
+capabilities.
+
+Existing written requirements take precedence over additional behavior inferred
+only from the current implementation. If implementation or tests disagree with
+a requirement, record the discrepancy and resolve it deliberately rather than
+silently changing the requirement.
+
+Tests must express and verify the requirements. When a test contradicts an
+applicable requirement, correct the test to match that requirement; do not
+change a requirement merely to make a test pass or weaken valid regression
+coverage.
 
 ## Versioning Policy
 
@@ -122,8 +138,9 @@ specification, not a claim that all requirements have already been implemented.
     - Missing or invalid required values and invalid data types are reported
       as configuration errors; the service does not start.
     - Log messages are written to standard output and can also be written to a
-      configured log file inside `state_dir`. Relative log paths are resolved
-      relative to `state_dir`. The log level is configurable.
+      configured rotating log file inside `state_dir`. Relative log paths are
+      resolved relative to `state_dir`. The log level, maximum file size, and
+      number of retained rotated files are configurable.
     - A systemd unit is provided for Linux. It starts after the network is
       available, can restart the service after a failure, and restricts write
       access to the state directory; input folders are treated as read-only.
@@ -147,3 +164,101 @@ specification, not a claim that all requirements have already been implemented.
       changes. Dry-run does not modify Pix-Star or local markers.
     - Filesystem events trigger a full scan in mirror mode so moves and
       deletions are detected.
+
+## Operational and Quality Requirements
+
+### Remote Installation and Operation
+
+- From Windows PowerShell, support initial installation, deployment,
+  configuration, updates, and operation of pixstar-uploader on a new or
+  existing supported Ubuntu Linux server over SSH, without requiring the
+  operator to log in to the server interactively. Support Ubuntu 22.04, 24.04,
+  and 26.04, and document the prerequisites, authentication, required
+  privileges, and commands.
+- Maintain the target server and its deployment-specific settings in one
+  central configuration location used consistently by installation,
+  deployment, log retrieval, maintenance, and audit. Changing the target there
+  must allow the same workflow to operate on another supported Ubuntu server
+  without editing scripts. Do not hard-code a particular server as a
+  prerequisite.
+- Before applying changes, inspect the existing installation and its
+  prerequisites. Repeated runs must converge on the intended state: retain
+  correct components, install missing components, and repair incorrect or
+  incomplete managed components instead of aborting merely because something
+  already exists. Verify dependencies, configuration, permissions, service
+  setup, startup on boot, and the running service; report changes and failures
+  explicitly.
+- Preserve source files, upload markers, logs, credentials, and other runtime
+  data during installation, repair, and deployment. Treat the bundled local
+  `config.yaml` as the intended active application configuration for runtime
+  updates; do not silently overwrite unrelated server configuration or user
+  data. Stop with an actionable error if a conflict cannot be safely repaired.
+- When moving legacy runtime state from a location inside an input root to a
+  separate `state_dir`, copy regular marker and log files to the new location
+  without modifying or deleting the legacy source. Preserve identical existing
+  files, reject conflicting destination files or symlinks, and activate the
+  migrated configuration only after validation succeeds.
+- Before the first service start on a new server, display the local application
+  configuration in Windows PowerShell and require explicit operator
+  confirmation; if confirmation is withheld, do not start the service. This
+  does not change the configuration replacement behavior for later runtime
+  updates.
+- Authenticate the server and protect credentials and privileged operations. Do
+  not require secrets to be stored in scripts or committed configuration.
+  Report missing access, unsupported systems, unavailable prerequisites, and
+  failed verification rather than reporting success.
+
+### Manually Triggered Log Audit and Repair
+
+- Provide a manually started Windows PowerShell workflow that downloads current
+  and rotated pixstar-uploader application and service logs from the centrally
+  configured server without an interactive server login.
+- Verify real operation on the live server using its service status and logs,
+  including follow-up log auditing after a deployment or restart. Live
+  observation supplements, rather than replaces, the required local regression
+  tests and quality checks. Do not alter or delete source files, upload markers,
+  local state, or Pix-Star content merely to perform a live test, and do not
+  infer correct operation solely from an absence of logged errors.
+- Make the downloaded logs available for an AI-assisted review against these
+  requirements. Produce an actionable findings list with supporting evidence,
+  distinguish confirmed errors from suspected issues and missing evidence, and
+  report when the review or download cannot be completed.
+- Handle logs as potentially sensitive: protect local and transferred data,
+  avoid exposing secrets or unrelated personal information, and require
+  explicit consent before sending log content to an external AI service.
+- When the main commit advances, allow a new audit to start without discarding
+  changes or other files in the previous audit worktree. Preserve them with
+  their audit state and clearly report their location for later review.
+- For confirmed, fixable findings, apply the project quality workflow below,
+  deploy the validated changes to the same configured server, restart the
+  service, and verify that it is running. Report findings that remain
+  unresolved and any failed deployment or verification; do not claim successful
+  repair or restart when it could not be verified. Preserve source files,
+  upload markers, runtime data, and Pix-Star content throughout.
+
+### Development and Documentation Quality
+
+- For every implemented script and code change, first review and update
+  relevant requirements; then write focused tests for the requirements or
+  regression and demonstrate that they fail before implementation. Implement
+  the change, run the configured pre-commit hooks for security and code quality
+  without errors or warnings, run all project test suites without failures,
+  update the affected documentation, and perform the final cleanup below.
+- Maintain security and code-quality pre-commit hooks for the languages and
+  scripts in the project. If a required hook, tool, or test cannot run, or
+  produces errors or warnings, report the limitation and do not claim the
+  quality gate passed.
+- Keep operational and user documentation aligned with the actual
+  implementation, configuration, prerequisites, and commands. Clearly
+  distinguish desired requirements from implemented capabilities; update
+  affected documentation as part of every behavior change.
+- As the final work step, inspect the project for files and scripts made
+  unnecessary, obsolete, or outdated, including remnants of removed
+  requirements, and remove those confirmed to be unnecessary. Check current
+  requirements, code, tests, configuration, documentation, and operational
+  entry points before removal; lack of documentation alone does not establish
+  that a file is unused. Document files that are still needed but undocumented.
+  Preserve source files, credentials, local configuration, upload markers,
+  runtime data, and unrelated work; ask before deletion if ownership, use, or
+  safety is uncertain. After removal, update affected references and rerun the
+  relevant checks so cleanup cannot leave broken behavior or documentation.

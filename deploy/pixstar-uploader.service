@@ -1,20 +1,11 @@
-# systemd unit for pixstar-uploader.
-#
-# Install:
-#   sudo cp deploy/pixstar-uploader.service /etc/systemd/system/
-#   sudo systemctl daemon-reload
-#   sudo systemctl enable --now pixstar-uploader.service
-#
-# Logs:
-#   journalctl -u pixstar-uploader.service -f
-#
-# Adjust User/Group, the paths below, and the WorkingDirectory to your setup.
+# Template rendered from the active deployment configuration.
 
 [Unit]
 Description=Pix-Star folder uploader
 Documentation=https://github.com/ricommander/pixstar-uploader
 After=network-online.target
 Wants=network-online.target
+RequiresMountsFor=@INPUT_ROOTS@
 # Wait for the external RAID-1 mount before starting (adjust the unit name).
 RequiresMountsFor=/media/storage_media
 
@@ -31,22 +22,17 @@ WorkingDirectory=/opt/pixstar-uploader
 Restart=on-failure
 RestartSec=10
 
-# Give SIGTERM a chance for a graceful shutdown.
 TimeoutStopSec=390
 KillSignal=SIGTERM
 
-# Credentials are provided through environment variables, never config.yaml.
 EnvironmentFile=/etc/pixstar-uploader/secrets.env
 
-# Hardening: the input folders are only ever read; state_dir is the only path
-# the service needs to write to.
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/var/lib/pixstar-uploader
-# Input roots are mounted read-only as far as this service is concerned.
-ReadOnlyPaths=/media/storage_media
+ReadWritePaths=@STATE_DIR@
+ReadOnlyPaths=@INPUT_ROOTS@
 
 [Install]
 WantedBy=multi-user.target

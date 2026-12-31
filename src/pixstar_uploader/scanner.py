@@ -21,13 +21,22 @@ from .naming import album_name_for_folder
 logger = logging.getLogger(__name__)
 
 
+class ScanError(OSError):
+    """Raised when an input root cannot be traversed completely."""
+
+    def __init__(self, root: Path, cause: Exception) -> None:
+        self.root = root
+        self.cause = cause
+        super().__init__(f"could not traverse input root {root}: {cause}")
+
+
 @dataclass(frozen=True)
 class ScanOptions:
     """Filters and naming options used while scanning."""
 
     extensions: frozenset[str]
     min_file_size_kb: int = 0
-    root_album_name: str | None = "Unsortiert"
+    root_album_name: str | None = "Unsorted"
 
     def matches_extension(self, path: Path) -> bool:
         return path.suffix.lower() in self.extensions
@@ -47,7 +56,10 @@ def scan_root(
     root_path = Path(root)
     batches: list[AlbumBatch] = []
 
-    for dirpath, dirnames, filenames in os.walk(root_path):
+    def raise_walk_error(error: OSError) -> None:
+        raise ScanError(root_path, error)
+
+    for dirpath, dirnames, filenames in os.walk(root_path, onerror=raise_walk_error):
         current = Path(dirpath)
         rel_dir = _relative(current, root_path)
 
@@ -122,8 +134,11 @@ def is_eligible_file(
         return False
     try:
         stat = file_path.stat()
-    except OSError:
+    except FileNotFoundError:
         return False
+    except OSError as exc:
+        logger.warning("could not inspect event candidate %s: %s", file_path, exc)
+        return True
     if not _is_regular_file(stat.st_mode):
         return False
     return stat.st_size >= options.min_file_size_bytes
@@ -162,7 +177,9 @@ def _eligible_files(
             continue
         try:
             file_stat = file_path.stat()
-        except OSError:
+        except OSError as exc:
+            logger.warning("could not inspect %s during scan: %s", file_path, exc)
+            files.append(file_path)
             continue
         if not _is_regular_file(file_stat.st_mode):
             continue

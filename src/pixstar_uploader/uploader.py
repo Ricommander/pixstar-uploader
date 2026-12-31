@@ -497,14 +497,25 @@ class Uploader:
                     for desired_photo, remote_photo in zip(
                         uploads, candidates, strict=True
                     ):
-                        self._state.mark_uploaded(
-                            plan.album_name,
-                            desired_photo.record.name,
-                            source_folder=desired_photo.path.parent,
-                            source_path=desired_photo.path.resolve(),
-                            sha256=desired_photo.record.sha256,
-                            remote_id=remote_photo.id,
-                        )
+                        try:
+                            self._state.mark_uploaded(
+                                plan.album_name,
+                                desired_photo.record.name,
+                                source_folder=desired_photo.path.parent,
+                                source_path=desired_photo.path.resolve(),
+                                sha256=desired_photo.record.sha256,
+                                remote_id=remote_photo.id,
+                            )
+                        except OSError as exc:
+                            plan.protect_remote = True
+                            results[plan.album_name].failed += 1
+                            logger.error(
+                                "could not record verified upload marker for %s in "
+                                "album %r: %s",
+                                desired_photo.path,
+                                plan.album_name,
+                                exc,
+                            )
 
         if should_stop is not None and should_stop():
             summary.results = list(results.values())
@@ -526,7 +537,15 @@ class Uploader:
                     )
                     continue
                 result.deleted_albums += 1
-                self._state.clear_album(plan.album_name)
+                try:
+                    self._state.clear_album(plan.album_name)
+                except OSError as exc:
+                    result.failed += 1
+                    logger.error(
+                        "could not clear marker for deleted album %r: %s",
+                        plan.album_name,
+                        exc,
+                    )
                 logger.info("deleted remote-only Pix-Star album %r", plan.album_name)
                 continue
             records = self._state.tracked_files(plan.album_name)
@@ -576,7 +595,15 @@ class Uploader:
                     records = remaining
 
             if changed:
-                self._state.set_tracked_files(plan.album_name, records)
+                try:
+                    self._state.set_tracked_files(plan.album_name, records)
+                except OSError as exc:
+                    result.failed += 1
+                    logger.error(
+                        "could not update marker for album %r: %s",
+                        plan.album_name,
+                        exc,
+                    )
 
             if (
                 not desired.get(plan.album_name)
@@ -584,7 +611,15 @@ class Uploader:
                 and plan.album_name in self._state.tracked_albums()
             ):
                 if plan.album is None:
-                    self._state.clear_album(plan.album_name)
+                    try:
+                        self._state.clear_album(plan.album_name)
+                    except OSError as exc:
+                        result.failed += 1
+                        logger.error(
+                            "could not clear missing marker for album %r: %s",
+                            plan.album_name,
+                            exc,
+                        )
                     continue
                 try:
                     remaining_photos = self._client.album_photos(plan.album)
@@ -594,9 +629,26 @@ class Uploader:
                     )
                     continue
                 if not remaining_photos:
-                    self._client.delete_albums([plan.album])
+                    try:
+                        self._client.delete_albums([plan.album])
+                    except PixstarError as exc:
+                        result.failed += 1
+                        logger.error(
+                            "could not delete empty managed album %r: %s",
+                            plan.album_name,
+                            exc,
+                        )
+                        continue
                     result.deleted_albums += 1
-                    self._state.clear_album(plan.album_name)
+                    try:
+                        self._state.clear_album(plan.album_name)
+                    except OSError as exc:
+                        result.failed += 1
+                        logger.error(
+                            "could not clear marker for empty album %r: %s",
+                            plan.album_name,
+                            exc,
+                        )
                     logger.info(
                         "deleted empty managed Pix-Star album %r", plan.album_name
                     )
@@ -729,13 +781,17 @@ class Uploader:
 
         # Record success immediately so an interrupted run never re-uploads a
         # file that already made it to the frame.
-        self._state.mark_uploaded(
-            batch.album_name,
-            file_path.name,
-            source_folder=batch.source_folder,
-            source_path=file_path.resolve(),
-            sha256=digest,
-        )
+        try:
+            self._state.mark_uploaded(
+                batch.album_name,
+                file_path.name,
+                source_folder=batch.source_folder,
+                source_path=file_path.resolve(),
+                sha256=digest,
+            )
+        except OSError as exc:
+            logger.error("could not record upload marker for %s: %s", file_path, exc)
+            return False
         logger.info("uploaded %s -> album %r", file_path.name, batch.album_name)
         return True
 

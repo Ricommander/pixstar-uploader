@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from logging.handlers import RotatingFileHandler
 
 from .config import LoggingConfig
 
@@ -21,6 +22,7 @@ def configure_logging(config: LoggingConfig) -> None:
     root.setLevel(config.level)
     for handler in list(root.handlers):
         root.removeHandler(handler)
+        handler.close()
 
     formatter = logging.Formatter(_FORMAT)
 
@@ -30,6 +32,11 @@ def configure_logging(config: LoggingConfig) -> None:
 
     if config.file is not None:
         config.file.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = logging.FileHandler(config.file, encoding="utf-8")
+        file_handler = RotatingFileHandler(
+            config.file,
+            maxBytes=config.max_bytes,
+            backupCount=config.backup_count,
+            encoding="utf-8",
+        )
         file_handler.setFormatter(formatter)
         root.addHandler(file_handler)

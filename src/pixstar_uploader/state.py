@@ -254,8 +254,14 @@ class ManifestStore:
         self._dir.mkdir(parents=True, exist_ok=True)
         path = self.manifest_path(album_name)
         tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, path)  # atomic on POSIX and Windows
+        try:
+            tmp.write_text(
+                json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            os.replace(tmp, path)  # atomic on POSIX and Windows
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
 
 
 def _safe_stem(album_name: str) -> str:

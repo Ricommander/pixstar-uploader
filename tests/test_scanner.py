@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import pytest
 
 from pixstar_uploader.ignore import IgnoreMatcher
 from pixstar_uploader.scanner import (
+    ScanError,
     ScanOptions,
     find_root,
     is_eligible_file,
@@ -55,6 +57,44 @@ def test_only_configured_extensions_are_returned(tmp_path: Path) -> None:
     assert batches[0].filenames == ("keep.PNG", "keep.jpg")
 
 
+def test_scan_retains_candidate_when_stat_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
+) -> None:
+    root = tmp_path / "media"
+    candidate = _touch(root / "album" / "unreadable.jpg")
+    original_stat = Path.stat
+
+    def fail_candidate(path: Path, *args, **kwargs):
+        if path == candidate:
+            raise OSError("metadata temporarily unavailable")
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", fail_candidate)
+
+    with caplog.at_level(logging.WARNING):
+        batches = scan_root(root, IgnoreMatcher.empty(), OPTIONS)
+
+    assert len(batches) == 1
+    assert batches[0].files == (candidate,)
+    assert "could not inspect" in caplog.text
+
+
+def test_scan_root_reports_traversal_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "media"
+    root.mkdir()
+
+    def failing_walk(*args, **kwargs):
+        kwargs["onerror"](PermissionError("root is temporarily unavailable"))
+        raise AssertionError("onerror unexpectedly returned")
+
+    monkeypatch.setattr("pixstar_uploader.scanner.os.walk", failing_walk)
+
+    with pytest.raises(ScanError, match="root is temporarily unavailable"):
+        scan_root(root, IgnoreMatcher.empty(), OPTIONS)
+
+
 def test_ignore_rules_exclude_files_and_prune_dirs(tmp_path: Path) -> None:
     root = tmp_path / "media"
     _touch(root / "album" / "good.jpg")
@@ -98,7 +138,7 @@ def test_root_level_files_use_fallback_album(tmp_path: Path) -> None:
 
     batches = scan_root(root, IgnoreMatcher.empty(), OPTIONS)
 
-    assert batches[0].album_name == "Unsortiert"
+    assert batches[0].album_name == "Unsorted"
     assert batches[0].filenames == ("loose.jpg",)
 
 

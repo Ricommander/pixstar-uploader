@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from pixstar_uploader import cli
+from pixstar_uploader import __version__, cli
 
 
 class FakeService:
@@ -129,4 +129,4 @@ def test_main_runs_scan(
 
     assert code == 0
     assert service.calls == ["login", "run_once"]
-    assert "starting pixstar-uploader version 1.0.2" in caplog.text
+    assert f"starting pixstar-uploader version {__version__}" in caplog.text

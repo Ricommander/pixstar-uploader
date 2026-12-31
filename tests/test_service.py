@@ -9,6 +9,7 @@ from conftest import FakeClient, RecordingWatcherFactory
 from pixstar_uploader.config import Config
 from pixstar_uploader.pixstar import PixstarError
 from pixstar_uploader.pixstar.models import Photo
+from pixstar_uploader.scanner import ScanError
 from pixstar_uploader.service import Service
 
 
@@ -168,6 +169,29 @@ def test_mirror_skips_scan_when_input_root_is_missing(tmp_path: Path) -> None:
     summary = service.run_once()
 
     assert summary.failed == 1
+    assert client.deleted_photos == []
+    assert client.get_album("managed") is not None
+
+
+def test_mirror_aborts_before_remote_changes_when_scan_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    config = _make_config(
+        tmp_path,
+        sync={"mode": "mirror", "dry_run": False},
+    )
+    client = FakeClient(existing_albums=["managed"])
+    client.photos["managed"] = [Photo("photo", "keep.jpg")]
+    service = Service(config, client)
+
+    def fail_scan(*_args, **_kwargs):
+        raise ScanError(config.input.roots[0], PermissionError("read failed"))
+
+    monkeypatch.setattr("pixstar_uploader.service.scan_roots", fail_scan)
+    summary = service.run_once()
+
+    assert summary.failed == 1
+    assert client.deleted == []
     assert client.deleted_photos == []
     assert client.get_album("managed") is not None
 

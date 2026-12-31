@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+import pytest
+
 from conftest import FakeClient
 from pixstar_uploader.models import AlbumBatch
 from pixstar_uploader.pixstar.models import Album, Photo
@@ -92,6 +94,40 @@ def test_failed_upload_is_not_marked_and_others_continue(tmp_path: Path) -> None
     assert summary.failed == 1
     # The failed file stays out of the manifest so it is retried next time.
     assert state.uploaded_names("2002") == {"a.jpg", "c.jpg"}
+
+
+def test_marker_write_failure_is_reported_and_other_files_continue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
+) -> None:
+    client = FakeClient()
+    state = ManifestStore(tmp_path / "state")
+    uploader = Uploader(client, state)
+    batch = _batch(
+        tmp_path / "media" / "2002",
+        "2002",
+        ["a.jpg", "b.jpg"],
+        tmp_path,
+    )
+    mark_uploaded = state.mark_uploaded
+    attempts = 0
+
+    def fail_first_marker(*args, **kwargs) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise OSError("state directory is full")
+        mark_uploaded(*args, **kwargs)
+
+    monkeypatch.setattr(state, "mark_uploaded", fail_first_marker)
+
+    with caplog.at_level(logging.ERROR):
+        summary = uploader.sync([batch])
+
+    assert summary.uploaded == 1
+    assert summary.failed == 1
+    assert client.uploaded == [("2002", "a.jpg"), ("2002", "b.jpg")]
+    assert state.uploaded_names("2002") == {"b.jpg"}
+    assert "could not record upload marker" in caplog.text
 
 
 def test_album_creation_failure_fails_whole_batch(tmp_path: Path) -> None:
@@ -207,6 +243,43 @@ def test_mirror_replaces_changed_file_contents(tmp_path: Path) -> None:
         "same.jpg"
     ]
     assert state.tracked_files("album")[0].sha256 != "old-content-hash"
+
+
+def test_mirror_marker_verification_failure_preserves_remote_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
+) -> None:
+    client = FakeClient(existing_albums=["album"])
+    client.photos["album"] = [Photo("photo-old", "old.jpg")]
+    state = ManifestStore(tmp_path / "state")
+    batch = _batch(
+        tmp_path / "media" / "album",
+        "album",
+        ["new.jpg"],
+        tmp_path / "media",
+    )
+    mark_uploaded = state.mark_uploaded
+    calls = 0
+
+    def fail_verification_marker(*args, **kwargs) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("marker verification failed")
+        mark_uploaded(*args, **kwargs)
+
+    monkeypatch.setattr(state, "mark_uploaded", fail_verification_marker)
+
+    with caplog.at_level(logging.ERROR):
+        summary = Uploader(client, state).sync([batch], mirror=True)
+
+    assert summary.uploaded == 1
+    assert summary.failed == 1
+    assert summary.deleted_photos == 0
+    assert client.photos["album"] == [
+        Photo("photo-old", "old.jpg"),
+        Photo("1000", "new.jpg"),
+    ]
+    assert "could not record verified upload marker" in caplog.text
 
 
 def test_mirror_deletes_remote_albums_absent_from_local_sources(

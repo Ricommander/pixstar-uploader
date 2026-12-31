@@ -21,7 +21,7 @@ from .ignore import IgnoreMatcher
 from .models import AlbumBatch
 from .naming import album_name_for_folder
 from .pixstar import PixstarClient, PixstarError
-from .scanner import ScanOptions, find_root, is_eligible_file, scan_roots
+from .scanner import ScanError, ScanOptions, find_root, is_eligible_file, scan_roots
 from .state import ManifestStore
 from .uploader import Uploader, UploadResult, UploadSummary
 from .watcher import WatchdogWatcher, Watcher
@@ -98,9 +98,24 @@ class Service:
                 )
                 return summary
 
-        batches = scan_roots(
-            self._config.input.roots, self._options, ignore_for=self._ignore_for
-        )
+        try:
+            batches = scan_roots(
+                self._config.input.roots, self._options, ignore_for=self._ignore_for
+            )
+        except ScanError as exc:
+            logger.error(
+                "full scan aborted; remote reconciliation was not attempted: %s",
+                exc,
+            )
+            summary = UploadSummary(
+                results=[UploadResult(album_name=str(exc.root), failed=1)]
+            )
+            logger.error(
+                "full scan aborted: scan_errors=1 failed=%d duration_seconds=%.1f",
+                summary.failed,
+                time.monotonic() - scan_started,
+            )
+            return summary
         local_file_count = sum(len(batch.files) for batch in batches)
         logger.info(
             "full scan discovered: local_albums=%d local_files=%d",
@@ -295,7 +310,10 @@ class Service:
     def _ignore_for(self, root: Path) -> IgnoreMatcher:
         ignore_file = Path(self._config.input.ignore_file)
         path = ignore_file if ignore_file.is_absolute() else Path(root) / ignore_file
-        return IgnoreMatcher.from_file(path)
+        try:
+            return IgnoreMatcher.from_file(path)
+        except (OSError, UnicodeError) as exc:
+            raise ScanError(root, exc) from exc
 
     def _install_signal_handlers(self) -> None:
         def handler(signum: int, _frame: object) -> None:

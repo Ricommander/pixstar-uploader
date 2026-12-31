@@ -71,8 +71,10 @@ class _Handler(FileSystemEventHandler):
         self._notify_file(event)
 
     def on_moved(self, event: FileMovedEvent) -> None:
-        if not event.is_directory:
-            self._callback(Path(os.fsdecode(event.dest_path)))
+        self._callback(Path(os.fsdecode(event.dest_path)))
+
+    def on_deleted(self, event: FileSystemEvent) -> None:
+        self._callback(Path(os.fsdecode(event.src_path)))
 
     def _notify_file(self, event: FileSystemEvent) -> None:
         if not event.is_directory:

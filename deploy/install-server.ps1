@@ -1,211 +1,171 @@
 [CmdletBinding()]
 param(
-    [string]$Server = "fritzleserver"
+    [string]$Server,
+    [string]$LegacyStateDirectory,
+    [string]$RepositoryPath,
+    [string]$TargetConfigPath = (Join-Path $PSScriptRoot "target.json")
 )
 
 $ErrorActionPreference = "Stop"
-
-$projectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$configPath = Join-Path $projectRoot "config.yaml"
-$servicePath = Join-Path $PSScriptRoot "pixstar-uploader.service"
-$pythonPath = Join-Path $projectRoot ".venv\Scripts\python.exe"
-
-foreach ($requiredPath in @($configPath, $servicePath, $pythonPath)) {
-    if (-not (Test-Path -LiteralPath $requiredPath -PathType Leaf)) {
-        throw "Required local file was not found: $requiredPath"
+$target = $null
+if (-not $PSBoundParameters.ContainsKey("Server") -or
+    -not $PSBoundParameters.ContainsKey("LegacyStateDirectory")) {
+    Import-Module (Join-Path $PSScriptRoot "pixstar-target.psm1") -Force
+    $target = Get-PixstarTarget -Path $TargetConfigPath
+    if (-not $PSBoundParameters.ContainsKey("Server")) {
+        $Server = $target.Server
+    }
+    if (-not $PSBoundParameters.ContainsKey("LegacyStateDirectory") -and
+        $null -ne $target.PSObject.Properties["LegacyStateDirectory"]) {
+        $LegacyStateDirectory = $target.LegacyStateDirectory
+    }
+}
+if ([string]::IsNullOrWhiteSpace($Server)) {
+    throw "A valid SSH server is required."
+}
+$repoRoot = if ($RepositoryPath) {
+    (Resolve-Path -LiteralPath $RepositoryPath).Path
+} else {
+    (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+}
+$configPath = Join-Path $repoRoot "config.yaml"
+$pythonPath = Join-Path $repoRoot ".venv\Scripts\python.exe"
+foreach ($required in @(
+        $configPath,
+        (Join-Path $repoRoot "pyproject.toml"),
+        (Join-Path $repoRoot "README.md"),
+        (Join-Path $repoRoot "src\pixstar_uploader"),
+        (Join-Path $repoRoot "deploy\install.sh"),
+        (Join-Path $repoRoot "deploy\pixstar-uploader-deploy.sh"),
+        (Join-Path $repoRoot "deploy\deploy_archive.py"),
+        (Join-Path $repoRoot "deploy\render_service.py"),
+        (Join-Path $repoRoot "deploy\migrate_state.py"),
+        (Join-Path $repoRoot "deploy\pixstar-uploader.service"),
+        $pythonPath
+    )) {
+    if (-not (Test-Path -LiteralPath $required)) {
+        throw "Required installation file was not found: $required"
+    }
+}
+foreach ($commandName in @("ssh.exe", "scp.exe", "tar.exe")) {
+    if (-not (Get-Command $commandName -ErrorAction SilentlyContinue)) {
+        throw "Required command not found: $commandName"
     }
 }
 
-$settingsJson = & $pythonPath -c 'import json,sys,yaml; c=yaml.safe_load(open(sys.argv[1], encoding="utf-8")); print(json.dumps({"roots":c["input"]["roots"], "state_dir":c["state_dir"]}))' $configPath
+& $pythonPath (Join-Path $repoRoot "deploy\render_service.py") `
+    --template (Join-Path $repoRoot "deploy\pixstar-uploader.service") `
+    --config $configPath `
+    --validate-only
 if ($LASTEXITCODE -ne 0) {
-    throw "Could not read input and state paths from local config.yaml."
-}
-$settings = ($settingsJson -join "`n") | ConvertFrom-Json
-if ($settings.state_dir -ne "/media/storage_media/other/pixstar-state" -or
-    @($settings.roots).Count -ne 1 -or
-    $settings.roots[0] -ne "/media/storage_media") {
-    throw "The current systemd unit expects input root /media/storage_media and state_dir /media/storage_media/other/pixstar-state. Adjust deploy/pixstar-uploader.service for config.yaml before installing."
+    throw "The local configuration is invalid. Correct it before installation."
 }
 
-Write-Host "Checking first-install prerequisites on $Server ..."
-& ssh $Server "systemctl cat pixstar-uploader.service >/dev/null 2>&1"
-if ($LASTEXITCODE -eq 0) {
-    throw "pixstar-uploader.service already exists on $Server; use deploy/update-server.ps1 instead."
+Write-Host "Review the application configuration before installing on ${Server}:"
+Get-Content -LiteralPath $configPath | Write-Host
+if ((Read-Host "Type YES to confirm configuration and first service startup") `
+        -cne "YES") {
+    throw "Installation cancelled: configuration confirmation was not given."
 }
 
-$targetCheck = "test ! -e /opt/pixstar-uploader && test ! -e /etc/pixstar-uploader && test ! -e /etc/systemd/system/pixstar-uploader.service"
-& ssh $Server $targetCheck
+$sshOptions = @(
+    "-o", "BatchMode=yes",
+    "-o", "StrictHostKeyChecking=yes",
+    "-o", "ConnectTimeout=15",
+    "-o", "ServerAliveInterval=5",
+    "-o", "ServerAliveCountMax=3"
+)
+$remotePreflight = @(
+    "test -r /etc/os-release && . /etc/os-release &&"
+    'test "$ID" = ubuntu &&'
+    'case "$VERSION_ID" in'
+    "22.04|24.04|26.04) ;;"
+    "*) exit 31 ;;"
+    "esac && command -v sudo >/dev/null"
+) -join " "
+& ssh.exe @sshOptions -n -T $Server $remotePreflight
 if ($LASTEXITCODE -ne 0) {
-    throw "Pix-Star install paths already exist on $Server. Inspect them before installing; no files were uploaded."
+    throw "SSH/Ubuntu preflight failed; verify the target, trusted host key, sudo, and Ubuntu 22.04, 24.04, or 26.04."
 }
 
-$sourceArchive = Join-Path $env:TEMP "pixstar-uploader-source-$([guid]::NewGuid().ToString('N')).zip"
-$remoteSourceStage = "/tmp/pixstar-uploader-source-$([guid]::NewGuid().ToString('N')).zip"
-$remoteConfigStage = "/tmp/pixstar-uploader-config-$([guid]::NewGuid().ToString('N')).yaml"
-$remoteUnitStage = "/tmp/pixstar-uploader-unit-$([guid]::NewGuid().ToString('N')).service"
-$remoteExtractDir = "/tmp/pixstar-uploader-install-$([guid]::NewGuid().ToString('N'))"
-$remoteArchiveName = [IO.Path]::GetFileName($sourceArchive)
-$remoteConfigName = [IO.Path]::GetFileName($configPath)
-$remoteUnitName = [IO.Path]::GetFileName($servicePath)
-
-Compress-Archive -LiteralPath @(
-    (Join-Path $projectRoot "src"),
-    (Join-Path $projectRoot "pyproject.toml"),
-    (Join-Path $projectRoot "README.md")
-) -DestinationPath $sourceArchive -CompressionLevel Optimal
-
-$remoteScript = @'
-set -Eeuo pipefail
-
-APP_DIR=/opt/pixstar-uploader
-SERVICE=pixstar-uploader.service
-CONFIG_DIR=/etc/pixstar-uploader
-CONFIG_DEST="$CONFIG_DIR/config.yaml"
-SECRETS_DEST="$CONFIG_DIR/secrets.env"
-STATE_DIR=/media/storage_media/other/pixstar-state
-SOURCE_STAGE=__SOURCE_STAGE__
-CONFIG_STAGE=__CONFIG_STAGE__
-UNIT_STAGE=__UNIT_STAGE__
-EXTRACT_DIR=__EXTRACT_DIR__
-UNIT_DEST=/etc/systemd/system/pixstar-uploader.service
-install_started=0
-install_complete=0
-
-finish_install() {
-    result=$?
-    if (( result != 0 && install_started && ! install_complete )); then
-        systemctl disable --now "$SERVICE" >/dev/null 2>&1 || true
-        rm -f "$UNIT_DEST"
-        rm -rf "$APP_DIR" "$CONFIG_DIR"
-        systemctl daemon-reload >/dev/null 2>&1 || true
-        echo "First installation failed; application and configuration files were removed." >&2
-    fi
-    rm -f "$SOURCE_STAGE" "$CONFIG_STAGE" "$UNIT_STAGE"
-    rm -rf "$EXTRACT_DIR"
-}
-trap finish_install EXIT
-
-if systemctl cat "$SERVICE" >/dev/null 2>&1; then
-    echo "$SERVICE already exists; use deploy/update-server.ps1 instead." >&2
-    exit 1
-fi
-if [[ -e "$APP_DIR" || -e "$CONFIG_DIR" || -e "$UNIT_DEST" ]]; then
-    echo "A Pix-Star install path already exists; refusing to overwrite it." >&2
-    exit 1
-fi
-if [[ -e /opt/filemind && "$APP_DIR" -ef /opt/filemind ]]; then
-    echo "Aborting: the Pix-Star target resolves to /opt/filemind." >&2
-    exit 1
-fi
-for staged_file in "$SOURCE_STAGE" "$CONFIG_STAGE" "$UNIT_STAGE"; do
-    if [[ ! -f "$staged_file" ]]; then
-        echo "Required uploaded file is missing: $staged_file" >&2
-        exit 1
-    fi
-done
-if ! command -v python3 >/dev/null 2>&1 || ! python3 -m venv --help >/dev/null 2>&1; then
-    echo "Python 3 with the venv module is required on the server." >&2
-    exit 1
-fi
-
-install_started=1
-if ! getent group pixstar >/dev/null; then
-    groupadd --system pixstar
-fi
-if ! id pixstar >/dev/null 2>&1; then
-    useradd --system --gid pixstar --home-dir /var/lib/pixstar-uploader \
-        --no-create-home --shell /usr/sbin/nologin pixstar
-fi
-if [[ "$(id -gn pixstar)" != pixstar ]]; then
-    echo "The existing pixstar account does not use the pixstar primary group." >&2
-    exit 1
-fi
-
-install -d -o pixstar -g pixstar -m 750 "$APP_DIR" "$STATE_DIR"
-mkdir -p "$EXTRACT_DIR" "$CONFIG_DIR"
-python3 -m zipfile -e "$SOURCE_STAGE" "$EXTRACT_DIR"
-if [[ ! -d "$EXTRACT_DIR/src/pixstar_uploader" || \
-    ! -f "$EXTRACT_DIR/pyproject.toml" || ! -f "$EXTRACT_DIR/README.md" ]]; then
-    echo "The uploaded source archive is incomplete." >&2
-    exit 1
-fi
-python3 -m venv "$APP_DIR/.venv"
-cp -a "$EXTRACT_DIR/src" "$EXTRACT_DIR/pyproject.toml" "$EXTRACT_DIR/README.md" "$APP_DIR/"
-chown -R pixstar:pixstar "$APP_DIR"
-sudo -u pixstar "$APP_DIR/.venv/bin/pip" install --upgrade -e "$APP_DIR"
-sudo -u pixstar "$APP_DIR/.venv/bin/pixstar-uploader" --help >/dev/null
-
-install -o root -g pixstar -m 640 "$CONFIG_STAGE" "$CONFIG_DEST"
-install -o root -g root -m 644 "$UNIT_STAGE" "$UNIT_DEST"
-chown pixstar:pixstar "$STATE_DIR"
-chmod 750 "$STATE_DIR"
-if [[ ! -f "$SECRETS_DEST" ]]; then
-    printf '%s\n' \
-        '# Add PIXSTAR_USERNAME and PIXSTAR_PASSWORD, then save this file.' \
-        > "$SECRETS_DEST"
-fi
-chown root:pixstar "$SECRETS_DEST"
-chmod 640 "$SECRETS_DEST"
-systemctl daemon-reload
-
-if grep -Eq '^PIXSTAR_USERNAME=.+$' "$SECRETS_DEST" && \
-    grep -Eq '^PIXSTAR_PASSWORD=.+$' "$SECRETS_DEST"; then
-    systemctl enable --now "$SERVICE"
-    for attempt in {1..30}; do
-        if systemctl is-active --quiet "$SERVICE"; then
-            break
-        fi
-        sleep 1
-    done
-    if ! systemctl is-active --quiet "$SERVICE"; then
-        echo "$SERVICE did not become active after installation." >&2
-        journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
-        exit 1
-    fi
-    echo "First installation succeeded; $SERVICE is active."
-else
-    echo "Application and service unit installed; credentials are not configured yet."
-    echo "On the server, edit the protected environment file and then start the service:"
-    echo "  sudoedit /etc/pixstar-uploader/secrets.env"
-    echo "  sudo systemctl enable --now pixstar-uploader.service"
-fi
-install_complete=1
-'@
-
-$remoteScript = $remoteScript.Replace("__SOURCE_STAGE__", $remoteSourceStage)
-$remoteScript = $remoteScript.Replace("__CONFIG_STAGE__", $remoteConfigStage)
-$remoteScript = $remoteScript.Replace("__UNIT_STAGE__", $remoteUnitStage)
-$remoteScript = $remoteScript.Replace("__EXTRACT_DIR__", $remoteExtractDir)
-$remoteScript = $remoteScript -replace "`r`n", "`n"
-$encodedScript = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($remoteScript))
-$remoteCommand = "printf '%s' '$encodedScript' | base64 -d | sudo bash"
-
-Write-Host "Installing pixstar-uploader on $Server ..."
-$filesUploaded = $false
+$id = [guid]::NewGuid().ToString("N")
+$stageDir = Join-Path $env:TEMP "pixstar-uploader-install-$id"
+$archivePath = "$stageDir.tar.gz"
+$remoteStage = "/tmp/pixstar-uploader-install-$id"
+$remoteCreated = $false
 try {
-    $filesUploaded = $true
-    & scp -- $sourceArchive $configPath $servicePath "${Server}:/tmp/"
+    New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+    Copy-Item $configPath $stageDir
+    Copy-Item (Join-Path $repoRoot "pyproject.toml") $stageDir
+    Copy-Item (Join-Path $repoRoot "README.md") $stageDir
+    New-Item -ItemType Directory -Path (Join-Path $stageDir "src") |
+        Out-Null
+    Copy-Item (Join-Path $repoRoot "src\pixstar_uploader") `
+        (Join-Path $stageDir "src") -Recurse
+    New-Item -ItemType Directory -Path (Join-Path $stageDir "deploy") |
+        Out-Null
+    foreach ($name in @(
+            "install.sh",
+            "pixstar-uploader-deploy.sh",
+            "deploy_archive.py",
+            "render_service.py",
+            "migrate_state.py",
+            "pixstar-uploader.service"
+        )) {
+        Copy-Item (Join-Path $repoRoot "deploy\$name") `
+            (Join-Path $stageDir "deploy")
+    }
+    Get-ChildItem -Path (Join-Path $stageDir "src") -Directory `
+        -Filter "__pycache__" -Recurse |
+        Sort-Object { $_.FullName.Length } -Descending |
+        Remove-Item -Recurse -Force
+    Get-ChildItem -Path (Join-Path $stageDir "src") -File -Filter "*.pyc" -Recurse |
+        Remove-Item -Force
+
+    & $pythonPath (Join-Path $repoRoot "deploy\render_service.py") `
+        --template (Join-Path $repoRoot "deploy\pixstar-uploader.service") `
+        --config $configPath `
+        --service-output (Join-Path $stageDir "pixstar-uploader.service") `
+        --metadata-output (Join-Path $stageDir "deployment.json")
     if ($LASTEXITCODE -ne 0) {
-        throw "Could not upload installation files to $Server (SCP exit code $LASTEXITCODE)."
+        throw "Could not validate and render the application configuration."
+    }
+    & tar.exe -czf $archivePath -C $stageDir .
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not create installation archive."
     }
 
-    & ssh $Server "mv -- '/tmp/$remoteArchiveName' '$remoteSourceStage' && mv -- '/tmp/$remoteConfigName' '$remoteConfigStage' && mv -- '/tmp/$remoteUnitName' '$remoteUnitStage' && chmod 600 -- '$remoteSourceStage' '$remoteConfigStage' '$remoteUnitStage'"
+    & ssh.exe @sshOptions -n -T $Server `
+        "umask 077; mkdir -m 700 -- '$remoteStage'"
     if ($LASTEXITCODE -ne 0) {
-        throw "Could not stage installation files on $Server (SSH exit code $LASTEXITCODE)."
+        throw "Could not create the private remote staging directory."
     }
-
-    & ssh -tt $Server $remoteCommand
+    $remoteCreated = $true
+    & scp.exe @sshOptions $archivePath "${Server}:$remoteStage/source.tar.gz"
     if ($LASTEXITCODE -ne 0) {
-        throw "First installation on $Server failed (SSH exit code $LASTEXITCODE)."
+        throw "Could not upload the installation archive."
     }
+    $legacyEnvironment = ""
+    if (-not [string]::IsNullOrWhiteSpace($LegacyStateDirectory)) {
+        $legacyArgument = "'" + $LegacyStateDirectory.Replace("'", "'\''") + "'"
+        $legacyEnvironment = "env PIXSTAR_LEGACY_STATE_DIR=$legacyArgument "
+    }
+    $remoteInstallCommand = (
+        "tar -xzf '$remoteStage/source.tar.gz' -C '$remoteStage' && " +
+        "sudo ${legacyEnvironment}bash '$remoteStage/deploy/install.sh'"
+    )
+    Write-Host "Installing or repairing pixstar-uploader on $Server..."
+    & ssh.exe @sshOptions -tt $Server $remoteInstallCommand
+    if ($LASTEXITCODE -ne 0) {
+        throw "Remote installation failed (exit code $LASTEXITCODE)."
+    }
+    Write-Output "Installation or repair completed on $Server."
 }
 finally {
-    if ($filesUploaded) {
-        try {
-            & ssh $Server "rm -f -- '$remoteSourceStage' '$remoteConfigStage' '$remoteUnitStage' '/tmp/$remoteArchiveName' '/tmp/$remoteConfigName' '/tmp/$remoteUnitName'" 2>$null | Out-Null
-        }
-        catch {
-        }
+    Remove-Item -Path $stageDir, $archivePath -Recurse -Force `
+        -ErrorAction SilentlyContinue
+    if ($remoteCreated) {
+        & ssh.exe @sshOptions -n -T $Server `
+            "rm -rf -- '$remoteStage'" 2>$null | Out-Null
     }
-    Remove-Item -LiteralPath $sourceArchive -ErrorAction SilentlyContinue
 }

@@ -1,0 +1,4 @@
+{
+  "Server": "your-ssh-alias",
+  "RemoteLogDirectory": "/opt/pixstar-uploader/.pixstar/logs"
+}

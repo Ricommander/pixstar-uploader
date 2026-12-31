@@ -5,4 +5,4 @@ Pix-Star digital photo frame. The local folder structure is mapped onto
 Pix-Star albums.
 """
 
-__version__ = "1.0.2"
+__version__ = "1.1.2"

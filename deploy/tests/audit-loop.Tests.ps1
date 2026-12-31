@@ -81,6 +81,23 @@ Describe "Pix-Star audit repair contract" {
 
         (@($commands) -contains "Invoke-PixstarValidatedRepair") | Should Be $true
     }
+
+    It "requires a new test file and an actually failing behavior" {
+        $runner = Get-Content `
+            (Join-Path $PSScriptRoot "..\run-daily-audit.ps1") -Raw
+
+        $runner | Should Match "NEW, previously non-existent file"
+        $runner | Should Match "must be expected to fail on the current implementation"
+        $runner | Should Match "Coverage-only or already-correct behavior is not a finding"
+    }
+
+    It "tests the code from the selected isolated worktree" {
+        $runner = Get-Content `
+            (Join-Path $PSScriptRoot "..\run-daily-audit.ps1") -Raw
+
+        $runner | Should Match '\$env:PYTHONPATH'
+        $runner | Should Match 'Join-Path \$WorkingDirectory "src"'
+    }
 }
 
 Describe "Pix-Star audit agent boundary" {
@@ -118,6 +135,130 @@ Describe "Pix-Star audit agent boundary" {
 }
 
 Describe "Pix-Star isolated audit gates" {
+    It "allows only brand-new root-level test files during audit" {
+        $repository = Join-Path $TestDrive (
+            "audit-change-" + [guid]::NewGuid().ToString("N")
+        )
+        New-Item -ItemType Directory -Path (
+            Join-Path $repository "tests"
+        ) -Force | Out-Null
+        New-Item -ItemType Directory -Path (
+            Join-Path $repository "src\pixstar_uploader"
+        ) -Force | Out-Null
+        Set-Content (Join-Path $repository "tests\test_existing.py") `
+            "def test_existing(): pass"
+        Set-Content (Join-Path $repository `
+            "src\pixstar_uploader\example.py") "VALUE = 1"
+        Set-Content (Join-Path $repository "config.yaml") "state_dir: /state"
+        & git.exe -C $repository init --quiet
+        & git.exe -C $repository add .
+        & git.exe -C $repository `
+            -c user.name=Fixture `
+            -c user.email=fixture@example.invalid `
+            commit --quiet -m fixture
+        $git = (Get-Command git.exe).Source
+        $before = Get-PixstarRepositoryManifest `
+            -RepositoryPath $repository -GitExecutable $git
+        Set-Content (Join-Path $repository "tests\test_new_finding.py") `
+            "def test_new_finding(): assert False"
+
+        $newTests = Assert-PixstarAuditAgentChanges `
+            -RepositoryPath $repository `
+            -GitExecutable $git `
+            -BeforeManifest $before
+
+        @($newTests) | Should Be @("tests/test_new_finding.py")
+    }
+
+    It "rejects edits to an existing test before copying audit work" {
+        $repository = Join-Path $TestDrive (
+            "audit-protected-" + [guid]::NewGuid().ToString("N")
+        )
+        New-Item -ItemType Directory -Path (
+            Join-Path $repository "tests"
+        ) -Force | Out-Null
+        Set-Content (Join-Path $repository "tests\test_uploader.py") `
+            "def test_existing(): pass"
+        & git.exe -C $repository init --quiet
+        & git.exe -C $repository add .
+        & git.exe -C $repository `
+            -c user.name=Fixture `
+            -c user.email=fixture@example.invalid `
+            commit --quiet -m fixture
+        $git = (Get-Command git.exe).Source
+        $before = Get-PixstarRepositoryManifest `
+            -RepositoryPath $repository -GitExecutable $git
+        Add-Content (Join-Path $repository "tests\test_uploader.py") `
+            "`ndef test_extra(): pass"
+
+        $message = $null
+        try {
+            Assert-PixstarAuditAgentChanges `
+                -RepositoryPath $repository `
+                -GitExecutable $git `
+                -BeforeManifest $before
+        }
+        catch { $message = $_.Exception.Message }
+
+        $message | Should Match "protected path"
+        $message | Should Match "tests/test_uploader.py"
+    }
+
+    It "copies prior repair state into the disposable audit snapshot" {
+        $repository = Join-Path $TestDrive (
+            "audit-snapshot-" + [guid]::NewGuid().ToString("N")
+        )
+        $destination = Join-Path $TestDrive (
+            "audit-copy-" + [guid]::NewGuid().ToString("N")
+        )
+        New-Item -ItemType Directory -Path (
+            Join-Path $repository "src\pixstar_uploader"
+        ), (Join-Path $repository "tests") -Force | Out-Null
+        @'
+.pixstar
+config.yaml
+'@ | Set-Content (Join-Path $repository ".gitignore")
+        Set-Content (
+            Join-Path $repository "src\pixstar_uploader\example.py"
+        ) "VALUE = 1"
+        Set-Content (Join-Path $repository "tests\test_existing.py") `
+            "def test_existing(): pass"
+        & git.exe -C $repository init --quiet
+        & git.exe -C $repository add .
+        & git.exe -C $repository `
+            -c user.name=Fixture `
+            -c user.email=fixture@example.invalid `
+            commit --quiet -m fixture
+        Set-Content (
+            Join-Path $repository "src\pixstar_uploader\example.py"
+        ) "VALUE = 2"
+        Set-Content (Join-Path $repository "tests\test_approved_new.py") `
+            "def test_approved_new(): pass"
+        Set-Content (Join-Path $repository "config.yaml") `
+            "state_dir: /private/state"
+        $git = (Get-Command git.exe).Source
+
+        New-PixstarAgentWorktree `
+            -RepositoryPath $repository `
+            -DestinationPath $destination `
+            -GitExecutable $git | Out-Null
+
+        (Get-Content (
+            Join-Path $destination "src\pixstar_uploader\example.py"
+        ) -Raw).Trim() | Should Be "VALUE = 2"
+        (Get-Content (
+            Join-Path $destination "tests\test_approved_new.py"
+        ) -Raw).Trim() | Should Be "def test_approved_new(): pass"
+        (Get-Content (Join-Path $destination "config.yaml") -Raw).Trim() |
+            Should Be "state_dir: /private/state"
+        Set-Content (
+            Join-Path $destination "src\pixstar_uploader\example.py"
+        ) "VALUE = 3"
+        (Get-Content (
+            Join-Path $repository "src\pixstar_uploader\example.py"
+        ) -Raw).Trim() | Should Be "VALUE = 2"
+    }
+
     It "does not let hooks mutate the audit worktree" {
         $repository = Join-Path $TestDrive (
             "quality-repo-" + [guid]::NewGuid().ToString("N")

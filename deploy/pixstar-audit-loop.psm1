@@ -42,6 +42,188 @@ function Invoke-PixstarValidatedRepair {
     return [pscustomobject]@{ Repaired = $true; Tests = $tests }
 }
 
+function Get-PixstarRepositoryManifest {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$RepositoryPath,
+        [Parameter(Mandatory = $true)][string]$GitExecutable
+    )
+
+    $repository = (Resolve-Path -LiteralPath $RepositoryPath).Path
+    $files = @(
+        & $GitExecutable -C $repository -c core.quotepath=false `
+            ls-files --cached --others --exclude-standard 2>&1
+    )
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not inspect repository files: $files"
+    }
+    if (Test-Path -LiteralPath (Join-Path $repository "config.yaml") `
+            -PathType Leaf) {
+        $files += "config.yaml"
+    }
+
+    $manifest = @{}
+    foreach ($relative in @($files | Sort-Object -Unique)) {
+        $normalized = ([string]$relative).Replace("\", "/")
+        if ($normalized -notmatch '^[A-Za-z0-9_./-]+$' -or
+            $normalized -match '(^|/)\.\.(/|$)') {
+            throw "Unsupported repository path in audit manifest: $normalized"
+        }
+        $path = Join-Path $repository ($normalized.Replace("/", "\"))
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "Repository file is missing: $normalized"
+        }
+        $item = Get-Item -LiteralPath $path -Force
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Repository file is a symlink: $normalized"
+        }
+        $manifest[$normalized] = (Get-FileHash -LiteralPath $path `
+            -Algorithm SHA256).Hash
+    }
+    return $manifest
+}
+
+function Assert-PixstarAuditAgentChanges {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$RepositoryPath,
+        [Parameter(Mandatory = $true)][string]$GitExecutable,
+        [Parameter(Mandatory = $true)][hashtable]$BeforeManifest
+    )
+
+    $afterManifest = Get-PixstarRepositoryManifest `
+        -RepositoryPath $RepositoryPath -GitExecutable $GitExecutable
+    foreach ($path in $BeforeManifest.Keys) {
+        if (-not $afterManifest.ContainsKey($path) -or
+            $afterManifest[$path] -ne $BeforeManifest[$path]) {
+            throw "Agent changed a protected path: $path"
+        }
+    }
+    $newTests = @(
+        $afterManifest.Keys |
+            Where-Object { -not $BeforeManifest.ContainsKey($_) } |
+            Sort-Object
+    )
+    foreach ($path in $newTests) {
+        if ($path -notmatch '^tests/test_[A-Za-z0-9_-]+\.py$') {
+            throw "Agent changed a protected path: $path"
+        }
+    }
+    return $newTests
+}
+
+function New-PixstarAgentWorktree {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$RepositoryPath,
+        [Parameter(Mandatory = $true)][string]$DestinationPath,
+        [Parameter(Mandatory = $true)][string]$GitExecutable
+    )
+
+    $repository = (Resolve-Path -LiteralPath $RepositoryPath).Path
+    if (Test-Path -LiteralPath $DestinationPath) {
+        throw "The isolated agent worktree already exists: $DestinationPath"
+    }
+    New-Item -ItemType Directory -Path (Split-Path $DestinationPath -Parent) `
+        -Force | Out-Null
+    $cloneCreated = $false
+    try {
+        $cloneOutput = & $GitExecutable -c core.autocrlf=false clone --quiet `
+            --no-hardlinks --no-checkout -- $repository $DestinationPath 2>&1 |
+            Out-String
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not create the isolated agent worktree: $cloneOutput"
+        }
+        $cloneCreated = $true
+        $checkoutOutput = & $GitExecutable -C $DestinationPath `
+            -c core.autocrlf=false checkout --quiet --detach HEAD 2>&1 |
+            Out-String
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not prepare the isolated agent worktree: $checkoutOutput"
+        }
+
+        $changed = @(
+            & $GitExecutable -C $repository -c core.quotepath=false `
+                diff --name-only HEAD
+        )
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not inspect tracked audit worktree changes."
+        }
+        $untracked = @(
+            & $GitExecutable -C $repository -c core.quotepath=false `
+                ls-files --others --exclude-standard
+        )
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not inspect untracked audit worktree files."
+        }
+        foreach ($file in @($changed + $untracked | Sort-Object -Unique)) {
+            $normalized = ([string]$file).Replace("\", "/")
+            if ($normalized -notmatch '^[A-Za-z0-9_./-]+$' -or
+                $normalized -match '(^|/)\.\.(/|$)') {
+                throw "Unsupported path in audit worktree: $normalized"
+            }
+            $source = Join-Path $repository ($normalized.Replace("/", "\"))
+            $destination = Join-Path $DestinationPath `
+                ($normalized.Replace("/", "\"))
+            if (-not (Test-Path -LiteralPath $source)) {
+                Remove-Item -LiteralPath $destination -Force `
+                    -ErrorAction SilentlyContinue
+                continue
+            }
+            $item = Get-Item -LiteralPath $source -Force
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Audit worktree changes contain a symlink: $normalized"
+            }
+            if ($item.PSIsContainer) {
+                New-Item -ItemType Directory -Path $destination -Force | Out-Null
+                continue
+            }
+            New-Item -ItemType Directory -Path (Split-Path $destination -Parent) `
+                -Force | Out-Null
+            Copy-Item -LiteralPath $source -Destination $destination -Force
+        }
+
+        $localConfig = Join-Path $repository "config.yaml"
+        if (Test-Path -LiteralPath $localConfig -PathType Leaf) {
+            Copy-Item -LiteralPath $localConfig `
+                -Destination (Join-Path $DestinationPath "config.yaml") -Force
+        }
+        return $DestinationPath
+    }
+    catch {
+        if ($cloneCreated -and (Test-Path -LiteralPath $DestinationPath)) {
+            Remove-Item -LiteralPath $DestinationPath -Recurse -Force
+        }
+        throw
+    }
+}
+
+function Remove-PixstarAgentWorktree {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$ScratchPath
+    )
+
+    if (-not (Test-Path -LiteralPath $Path)) {
+        return
+    }
+    $resolvedPath = (Resolve-Path -LiteralPath $Path).Path
+    $resolvedScratch = (Resolve-Path -LiteralPath $ScratchPath).Path
+    $prefix = $resolvedScratch.TrimEnd("\") + "\"
+    if (-not $resolvedPath.StartsWith(
+            $prefix,
+            [StringComparison]::OrdinalIgnoreCase
+        )) {
+        throw "Refusing to remove an agent worktree outside the run directory: $Path"
+    }
+    $item = Get-Item -LiteralPath $resolvedPath -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing to remove a symlinked agent worktree: $Path"
+    }
+    Remove-Item -LiteralPath $resolvedPath -Recurse -Force
+}
+
 function Invoke-PixstarIsolatedPreCommit {
     [CmdletBinding()]
     param(
@@ -220,6 +402,10 @@ function Invoke-PixstarPromptProcess {
 
 Export-ModuleMember -Function Assert-PixstarAuditTestConsistency,
     Invoke-PixstarValidatedRepair,
+    Get-PixstarRepositoryManifest,
+    Assert-PixstarAuditAgentChanges,
+    New-PixstarAgentWorktree,
+    Remove-PixstarAgentWorktree,
     Invoke-PixstarIsolatedPreCommit,
     Get-PixstarRuntimePayloadDigest,
     Get-PixstarCopilotArguments,

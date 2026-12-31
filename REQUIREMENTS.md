@@ -223,6 +223,13 @@ coverage.
   requirements. Produce an actionable findings list with supporting evidence,
   distinguish confirmed errors from suspected issues and missing evidence, and
   report when the review or download cannot be completed.
+- Run the AI audit phase in a disposable isolated worktree snapshot. It may
+  create only new root-level `tests/test_*.py` files and must not change
+  existing tests, implementation, documentation, configuration, deployment
+  scripts, or Git metadata. A finding is repairable only when the new test is
+  expected to fail for a requirement mismatch on the current implementation;
+  a coverage-only test for already-correct behavior is not a repair finding.
+  Invalid agent changes must never contaminate the persistent audit worktree.
 - Handle logs as potentially sensitive: protect local and transferred data,
   avoid exposing secrets or unrelated personal information, and require
   explicit consent before sending log content to an external AI service.

@@ -229,10 +229,15 @@ log excerpts to Copilot:
 ```
 
 The audit downloads logs from the centrally configured target and performs the
-AI review in an isolated Git worktree. A confirmed finding must first add new
-regression tests and demonstrate a real failure. Repair follows only after that
-red test; pre-commit, all Python tests, and all PowerShell tests then have to
-pass. The normal command never commits or pushes. Add `-EnableDeploy` only when a
+AI review in a disposable snapshot of the isolated Git worktree. The audit agent
+may create only a new root-level `tests/test_*.py` file; existing tests,
+implementation, configuration, and operational files are protected. A finding
+must demonstrate an actual requirement mismatch with a test that fails on the
+current implementation. Coverage-only tests for behavior that already works are
+not repair findings. The persistent audit worktree receives the new test only
+after the red test is confirmed. Repair follows only after that red test;
+pre-commit, all Python tests, and all PowerShell tests then have to pass. The
+normal command never commits or pushes. Add `-EnableDeploy` only when a
 successfully repaired release should be deployed to the configured server;
 deployment is followed by a fresh log download and read-only service audit.
 

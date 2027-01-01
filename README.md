@@ -242,7 +242,11 @@ successfully repaired release should be deployed to the configured server;
 deployment is followed by a fresh log download and read-only service audit.
 
 Previous dirty audit worktrees are preserved rather than overwritten when the
-main commit advances. Reports, patches, agent findings, and worktrees are stored
+main commit advances. On Windows, the runner creates an independent
+copy-verified Git snapshot instead of renaming the registered worktree, so
+staged, unstaged, untracked, and ignored state survives file-lock timing. The
+old registration is removed only after content, status, index, and state hashes
+match. Reports, patches, agent findings, and preserved snapshots are stored
 under `%LOCALAPPDATA%\pixstar-uploader\daily-audit`.
 
 To register the same workflow as a daily interactive Windows task:

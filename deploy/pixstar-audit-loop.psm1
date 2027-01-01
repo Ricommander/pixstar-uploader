@@ -224,6 +224,240 @@ function Remove-PixstarAgentWorktree {
     Remove-Item -LiteralPath $resolvedPath -Recurse -Force
 }
 
+function Get-PixstarWorktreeManifest {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$WorktreePath)
+
+    $root = (Resolve-Path -LiteralPath $WorktreePath).Path
+    $manifest = @{}
+
+    function Add-PixstarDirectoryToManifest {
+        param([string]$DirectoryPath, [string]$RelativePrefix)
+
+        foreach ($item in Get-ChildItem -LiteralPath $DirectoryPath -Force) {
+            if ([string]::IsNullOrEmpty($RelativePrefix) -and
+                $item.Name -eq ".git") {
+                continue
+            }
+            $relative = if ([string]::IsNullOrEmpty($RelativePrefix)) {
+                $item.Name
+            }
+            else {
+                "$RelativePrefix/$($item.Name)"
+            }
+            $relative = $relative.Replace("\", "/")
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Worktree preservation cannot copy a symlink: $relative"
+            }
+            if ($item.PSIsContainer) {
+                $manifest[$relative] = "directory"
+                Add-PixstarDirectoryToManifest -DirectoryPath $item.FullName `
+                    -RelativePrefix $relative
+            }
+            else {
+                $manifest[$relative] = (Get-FileHash -LiteralPath $item.FullName `
+                    -Algorithm SHA256).Hash
+            }
+        }
+    }
+
+    Add-PixstarDirectoryToManifest -DirectoryPath $root -RelativePrefix ""
+    return $manifest
+}
+
+function Assert-PixstarWorktreeManifestsEqual {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Expected,
+        [Parameter(Mandatory = $true)][hashtable]$Actual
+    )
+
+    if ($Expected.Count -ne $Actual.Count) {
+        throw "Preserved audit worktree has a different entry count."
+    }
+    foreach ($path in $Expected.Keys) {
+        if (-not $Actual.ContainsKey($path) -or
+            $Actual[$path] -ne $Expected[$path]) {
+            throw "Preserved audit worktree differs at: $path"
+        }
+    }
+}
+
+function Save-PixstarAuditWorktree {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$RepositoryPath,
+        [Parameter(Mandatory = $true)][string]$WorktreePath,
+        [Parameter(Mandatory = $true)][string]$DestinationPath,
+        [Parameter(Mandatory = $true)][string]$StatePath,
+        [Parameter(Mandatory = $true)][string]$StateDestinationPath,
+        [Parameter(Mandatory = $true)][string]$GitExecutable
+    )
+
+    $repository = (Resolve-Path -LiteralPath $RepositoryPath).Path
+    $source = (Resolve-Path -LiteralPath $WorktreePath).Path
+    $state = (Resolve-Path -LiteralPath $StatePath).Path
+    if (Test-Path -LiteralPath $DestinationPath) {
+        throw "Audit preservation destination already exists: $DestinationPath"
+    }
+    if (Test-Path -LiteralPath $StateDestinationPath) {
+        throw "Audit state preservation destination already exists: $StateDestinationPath"
+    }
+
+    $topLevelOutput = & $GitExecutable -C $source rev-parse --show-toplevel 2>&1
+    if ($LASTEXITCODE -ne 0 -or
+        [IO.Path]::GetFullPath(([string]$topLevelOutput).Trim()) -ne
+        [IO.Path]::GetFullPath($source)) {
+        throw "The audit worktree path is not its Git top level: $source"
+    }
+    $head = (& $GitExecutable -C $source rev-parse HEAD 2>&1).Trim()
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not resolve the audit worktree HEAD: $head"
+    }
+    $statusBefore = @(
+        & $GitExecutable -C $source status --porcelain `
+            --untracked-files=all --ignored=matching
+    )
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not inspect the audit worktree status."
+    }
+    $stagedBefore = & $GitExecutable -C $source diff --cached --binary 2>&1 |
+        Out-String
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not inspect the audit worktree index."
+    }
+    $sourceManifest = Get-PixstarWorktreeManifest -WorktreePath $source
+    $stateHash = (Get-FileHash -LiteralPath $state -Algorithm SHA256).Hash
+    $destinationCreated = $false
+    $stateCreated = $false
+    $archiveVerified = $false
+
+    try {
+        New-Item -ItemType Directory -Path (
+            Split-Path $DestinationPath -Parent
+        ) -Force | Out-Null
+        $cloneOutput = & $GitExecutable -c core.autocrlf=false clone --quiet `
+            --no-hardlinks --no-checkout -- $repository $DestinationPath 2>&1 |
+            Out-String
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not create the preserved Git snapshot: $cloneOutput"
+        }
+        $destinationCreated = $true
+        $checkoutOutput = & $GitExecutable -C $DestinationPath `
+            -c core.autocrlf=false checkout --quiet --detach $head 2>&1 |
+            Out-String
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not check out the preserved audit HEAD: $checkoutOutput"
+        }
+
+        Get-ChildItem -LiteralPath $DestinationPath -Force |
+            Where-Object { $_.Name -ne ".git" } |
+            Remove-Item -Recurse -Force
+        foreach ($item in Get-ChildItem -LiteralPath $source -Force) {
+            if ($item.Name -eq ".git") {
+                continue
+            }
+            Copy-Item -LiteralPath $item.FullName `
+                -Destination (Join-Path $DestinationPath $item.Name) `
+                -Recurse -Force
+        }
+
+        $sourceIndexRaw = (& $GitExecutable -C $source `
+            rev-parse --git-path index).Trim()
+        $destinationIndexRaw = (& $GitExecutable -C $DestinationPath `
+            rev-parse --git-path index).Trim()
+        $sourceIndex = if ([IO.Path]::IsPathRooted($sourceIndexRaw)) {
+            $sourceIndexRaw
+        }
+        else {
+            Join-Path $source $sourceIndexRaw
+        }
+        $destinationIndex = if ([IO.Path]::IsPathRooted($destinationIndexRaw)) {
+            $destinationIndexRaw
+        }
+        else {
+            Join-Path $DestinationPath $destinationIndexRaw
+        }
+        if ($LASTEXITCODE -ne 0 -or
+            -not (Test-Path -LiteralPath $sourceIndex -PathType Leaf) -or
+            -not (Test-Path -LiteralPath (
+                Split-Path $destinationIndex -Parent
+            ) -PathType Container)) {
+            throw "Could not locate the source or destination Git index."
+        }
+        Copy-Item -LiteralPath $sourceIndex `
+            -Destination $destinationIndex -Force
+
+        Copy-Item -LiteralPath $state -Destination $StateDestinationPath
+        $stateCreated = $true
+        $preservedStateHash = (Get-FileHash `
+            -LiteralPath $StateDestinationPath -Algorithm SHA256).Hash
+        if ($preservedStateHash -ne $stateHash) {
+            throw "Preserved audit state hash did not match the source."
+        }
+
+        $destinationHead = (
+            & $GitExecutable -C $DestinationPath rev-parse HEAD
+        ).Trim()
+        if ($LASTEXITCODE -ne 0 -or $destinationHead -ne $head) {
+            throw "Preserved audit worktree HEAD did not match the source."
+        }
+        $statusAfter = @(
+            & $GitExecutable -C $DestinationPath status --porcelain `
+                --untracked-files=all --ignored=matching
+        )
+        if ($LASTEXITCODE -ne 0 -or
+            ($statusAfter -join "`n") -ne ($statusBefore -join "`n")) {
+            throw "Preserved audit worktree status did not match the source. " +
+                "Expected: [$($statusBefore -join ' | ')]; actual: " +
+                "[$($statusAfter -join ' | ')]"
+        }
+        $stagedAfter = & $GitExecutable -C $DestinationPath `
+            diff --cached --binary 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0 -or $stagedAfter -ne $stagedBefore) {
+            throw "Preserved audit worktree index did not match the source."
+        }
+        $destinationManifest = Get-PixstarWorktreeManifest `
+            -WorktreePath $DestinationPath
+        Assert-PixstarWorktreeManifestsEqual `
+            -Expected $sourceManifest -Actual $destinationManifest
+        $archiveVerified = $true
+
+        $removeOutput = $null
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            $removeOutput = & $GitExecutable -C $repository worktree remove `
+                --force --force -- $source 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0) {
+                break
+            }
+            Start-Sleep -Milliseconds 500
+        }
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not deregister the verified source worktree. It remains intact and the verified preservation is at ${DestinationPath}: $removeOutput"
+        }
+        & $GitExecutable -C $repository worktree prune
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not prune stale worktree metadata."
+        }
+        return [pscustomobject]@{
+            WorktreePath = $DestinationPath
+            StatePath = $StateDestinationPath
+            Head = $head
+        }
+    }
+    catch {
+        if (-not $archiveVerified) {
+            Remove-Item -LiteralPath $DestinationPath -Recurse -Force `
+                -ErrorAction SilentlyContinue
+            if ($stateCreated) {
+                Remove-Item -LiteralPath $StateDestinationPath -Force `
+                    -ErrorAction SilentlyContinue
+            }
+        }
+        throw
+    }
+}
+
 function Invoke-PixstarIsolatedPreCommit {
     [CmdletBinding()]
     param(
@@ -404,6 +638,7 @@ Export-ModuleMember -Function Assert-PixstarAuditTestConsistency,
     Invoke-PixstarValidatedRepair,
     Get-PixstarRepositoryManifest,
     Assert-PixstarAuditAgentChanges,
+    Save-PixstarAuditWorktree,
     New-PixstarAgentWorktree,
     Remove-PixstarAgentWorktree,
     Invoke-PixstarIsolatedPreCommit,

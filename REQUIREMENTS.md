@@ -235,7 +235,11 @@ coverage.
   explicit consent before sending log content to an external AI service.
 - When the main commit advances, allow a new audit to start without discarding
   changes or other files in the previous audit worktree. Preserve them with
-  their audit state and clearly report their location for later review.
+  their audit state and clearly report their location for later review. On
+  Windows, preservation must not depend on renaming the registered Git
+  worktree: create an independent verified snapshot, retain ignored, untracked,
+  staged, and unstaged data, copy the exact index, and deregister the old
+  worktree only after verification succeeds.
 - For confirmed, fixable findings, apply the project quality workflow below,
   deploy the validated changes to the same configured server, restart the
   service, and verify that it is running. Report findings that remain

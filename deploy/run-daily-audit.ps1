@@ -349,10 +349,13 @@ try {
                         "preserved-worktree-$runId"
                     $preservedState = Join-Path $AutomationRoot `
                         "preserved-state-$runId.json"
-                    Copy-Item $statePath $preservedState
-                    Invoke-Git @(
-                        "worktree", "move", $worktreePath, $preservedWorktree
-                    ) | Out-Null
+                    Save-PixstarAuditWorktree `
+                        -RepositoryPath $repoRoot `
+                        -WorktreePath $worktreePath `
+                        -DestinationPath $preservedWorktree `
+                        -StatePath $statePath `
+                        -StateDestinationPath $preservedState `
+                        -GitExecutable $git.Source | Out-Null
                     Write-Host "Previous audit worktree preserved: $preservedWorktree"
                 }
                 else {
